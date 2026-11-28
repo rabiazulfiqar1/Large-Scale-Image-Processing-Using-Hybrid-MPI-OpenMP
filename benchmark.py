@@ -97,7 +97,7 @@ baseline = next(
     if result["mode"] == "seq"
 )
 
-csv_file = os.path.join(OUTPUT_DIR, "benchmark_results.csv")
+csv_file = os.path.join(OUTPUT_DIR, "benchmark_image3_r10_results.csv")
 
 with open(csv_file, "w", newline="") as file:
     writer = csv.writer(file)

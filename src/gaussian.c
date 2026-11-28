@@ -7,12 +7,40 @@
 #include <omp.h>
 #endif
 
-// 3x3 Gaussian kernel
-static const float kernel[3][3] = {
-    {1.0f, 2.0f, 1.0f},
-    {2.0f, 4.0f, 2.0f},
-    {1.0f, 2.0f, 1.0f}
-};
+// Build a normalized (2*radius+1) x (2*radius+1) Gaussian kernel.
+// If sigma <= 0, a default of radius / 3 is used.
+// Caller must free(k.weights).
+Kernel gaussian_make_kernel(int radius, float sigma) {
+    Kernel k;
+
+    if (radius < 1) radius = 1;
+    if (sigma <= 0.0f) sigma = radius / 3.0f;
+    if (sigma < 0.1f) sigma = 0.1f;
+
+    k.radius = radius;
+    k.size = 2 * radius + 1;
+    k.weights = malloc(sizeof(float) * (size_t)k.size * k.size);
+
+    if (!k.weights)
+        return k;
+
+    float sum = 0.0f;
+
+    for (int y = -radius; y <= radius; y++) {
+        for (int x = -radius; x <= radius; x++) {
+            float w = expf(-(float)(x * x + y * y) /
+                           (2.0f * sigma * sigma));
+            k.weights[(y + radius) * k.size + (x + radius)] = w;
+            sum += w;
+        }
+    }
+
+    // Normalize so weights sum to 1
+    for (int i = 0; i < k.size * k.size; i++)
+        k.weights[i] /= sum;
+
+    return k;
+}
 
 // Calculate one output pixel channel
 static unsigned char calculate_pixel(
@@ -21,33 +49,34 @@ static unsigned char calculate_pixel(
     int height,
     int y,
     int x,
-    int channel
+    int channel,
+    const Kernel *k
 ) {
     float sum = 0.0f;
+    int r = k->radius;
 
-    for (int ky = -1; ky <= 1; ky++) {
+    for (int ky = -r; ky <= r; ky++) {
 
-        for (int kx = -1; kx <= 1; kx++) {
+        int row = y + ky;
 
-            int row = y + ky;
+        // Clamp vertical boundaries
+        if (row < 0) row = 0;
+        if (row >= height) row = height - 1;
+
+        for (int kx = -r; kx <= r; kx++) {
+
             int col = x + kx;
 
-            // Clamp boundaries
-            if (row < 0) row = 0;
-            if (row >= height) row = height - 1;
-
+            // Clamp horizontal boundaries
             if (col < 0) col = 0;
             if (col >= width) col = width - 1;
 
-            int index =
-                (row * width + col) * 3 + channel;
+            int index = (row * width + col) * 3 + channel;
 
             sum += input[index] *
-                   kernel[ky + 1][kx + 1];
+                   k->weights[(ky + r) * k->size + (kx + r)];
         }
     }
-
-    sum /= 16.0f;
 
     // Round and clamp
     int result = (int)roundf(sum);
@@ -61,7 +90,9 @@ static unsigned char calculate_pixel(
 // Sequential implementation
 void gaussian_sequential(
     const Image *input,
-    Image *output
+    Image *output,
+    int radius,
+    float sigma
 ) {
     output->width = input->width;
     output->height = input->height;
@@ -75,6 +106,14 @@ void gaussian_sequential(
 
     if (!output->data)
         return;
+
+    Kernel k = gaussian_make_kernel(radius, sigma);
+
+    if (!k.weights) {
+        free(output->data);
+        output->data = NULL;
+        return;
+    }
 
     for (int y = 0; y < input->height; y++) {
 
@@ -89,17 +128,22 @@ void gaussian_sequential(
                         input->data,
                         input->width,
                         input->height,
-                        y, x, c
+                        y, x, c,
+                        &k
                     );
             }
         }
     }
+
+    free(k.weights);
 }
 
 // OpenMP implementation
 void gaussian_openmp(
     const Image *input,
-    Image *output
+    Image *output,
+    int radius,
+    float sigma
 ) {
     output->width = input->width;
     output->height = input->height;
@@ -113,6 +157,14 @@ void gaussian_openmp(
 
     if (!output->data)
         return;
+
+    Kernel k = gaussian_make_kernel(radius, sigma);
+
+    if (!k.weights) {
+        free(output->data);
+        output->data = NULL;
+        return;
+    }
 
     int y;
     #pragma omp parallel for schedule(static)
@@ -129,9 +181,12 @@ void gaussian_openmp(
                         input->data,
                         input->width,
                         input->height,
-                        y, x, c
+                        y, x, c,
+                        &k
                     );
             }
         }
     }
+
+    free(k.weights);
 }

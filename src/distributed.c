@@ -8,45 +8,40 @@
 #include <string.h>
 #include <math.h>
 
-static const float kernel[3][3] = {
-    {1.0f, 2.0f, 1.0f},
-    {2.0f, 4.0f, 2.0f},
-    {1.0f, 2.0f, 1.0f}
-};
-
-// Calculate pixel using local image plus halo rows
+// Calculate pixel using local image plus r halo rows on top and bottom.
+// 'y' is the row index inside the extended buffer.
 static unsigned char distributed_pixel(
     const unsigned char *data,
     int width,
-    int total_rows,
     int y,
     int x,
-    int channel
+    int channel,
+    const Kernel *k
 ) {
     float sum = 0.0f;
+    int r = k->radius;
 
-    for (int ky = -1; ky <= 1; ky++) {
-        for (int kx = -1; kx <= 1; kx++) {
+    for (int ky = -r; ky <= r; ky++) {
 
-            int row = y + ky;
+        // Halo rows make vertical clamping unnecessary
+        int row = y + ky;
+
+        for (int kx = -r; kx <= r; kx++) {
+
             int col = x + kx;
 
             // Clamp horizontal boundaries
             if (col < 0) col = 0;
             if (col >= width) col = width - 1;
 
-            // Vertical clamping is handled by
-            // physical halo initialization.
-
-            int index =
-                (row * width + col) * 3 + channel;
+            int index = (row * width + col) * 3 + channel;
 
             sum += data[index] *
-                   kernel[ky + 1][kx + 1];
+                   k->weights[(ky + r) * k->size + (kx + r)];
         }
     }
 
-    int result = (int)roundf(sum / 16.0f);
+    int result = (int)roundf(sum);
 
     if (result < 0) result = 0;
     if (result > 255) result = 255;
@@ -57,12 +52,22 @@ static unsigned char distributed_pixel(
 void gaussian_distributed(
     const Image *input,
     Image *output,
+    int radius,
+    float sigma,
     int use_openmp
 ) {
     int rank, processes;
 
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &processes);
+
+    // Make sure every rank uses identical parameters
+    MPI_Bcast(&radius, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    MPI_Bcast(&sigma, 1, MPI_FLOAT, 0, MPI_COMM_WORLD);
+
+    if (radius < 1) radius = 1;
+
+    int r = radius;
 
     int width = 0;
     int height = 0;
@@ -81,12 +86,21 @@ void gaussian_distributed(
 
     int local_rows = base + (rank < remainder);
 
-    if (local_rows < 1) {
+    // A neighbor must own at least r rows to supply the halo.
+    // (Check every rank's row count so all ranks abort together.)
+    if (base < r) {
         if (rank == 0)
-            fprintf(stderr, "Too many processes for image height.\n");
+            fprintf(stderr,
+                    "Each process must receive at least %d rows "
+                    "(radius = %d).\n", r, r);
 
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
+
+    Kernel k = gaussian_make_kernel(radius, sigma);
+
+    if (!k.weights)
+        MPI_Abort(MPI_COMM_WORLD, 1);
 
     int *counts = malloc(processes * sizeof(int));
     int *displacements = malloc(processes * sizeof(int));
@@ -133,8 +147,8 @@ void gaussian_distributed(
         MPI_COMM_WORLD
     );
 
-    // Allocate extra top and bottom halo rows
-    int extended_rows = local_rows + 2;
+    // Allocate r top and r bottom halo rows
+    int extended_rows = local_rows + 2 * r;
 
     unsigned char *extended =
         calloc((size_t)extended_rows * row_size, 1);
@@ -142,9 +156,9 @@ void gaussian_distributed(
     if (!extended)
         MPI_Abort(MPI_COMM_WORLD, 1);
 
-    // Copy owned rows into middle
+    // Copy owned rows into middle (offset r)
     memcpy(
-        extended + row_size,
+        extended + (size_t)r * row_size,
         local_data,
         (size_t)local_size
     );
@@ -155,34 +169,39 @@ void gaussian_distributed(
     int next = (rank == processes - 1)
         ? MPI_PROC_NULL : rank + 1;
 
-    // Top physical boundary
+    // Physical top boundary: replicate first row r times
     if (previous == MPI_PROC_NULL) {
-        memcpy(
-            extended,
-            local_data,
-            row_size
-        );
+        for (int i = 0; i < r; i++) {
+            memcpy(
+                extended + (size_t)i * row_size,
+                local_data,
+                row_size
+            );
+        }
     }
 
-    // Bottom physical boundary
+    // Physical bottom boundary: replicate last row r times
     if (next == MPI_PROC_NULL) {
-        memcpy(
-            extended + (size_t)(local_rows + 1) * row_size,
-            local_data + (size_t)(local_rows - 1) * row_size,
-            row_size
-        );
+        for (int i = 0; i < r; i++) {
+            memcpy(
+                extended + (size_t)(local_rows + r + i) * row_size,
+                local_data + (size_t)(local_rows - 1) * row_size,
+                row_size
+            );
+        }
     }
 
-    // Exchange halo rows
+    // Send my first r rows to previous process.
+    // Receive bottom halo rows from next process.
     MPI_Sendrecv(
         local_data,
-        row_size,
+        r * row_size,
         MPI_UNSIGNED_CHAR,
         previous,
         0,
 
-        extended + (size_t)(local_rows + 1) * row_size,
-        row_size,
+        extended + (size_t)(local_rows + r) * row_size,
+        r * row_size,
         MPI_UNSIGNED_CHAR,
         next,
         0,
@@ -191,15 +210,17 @@ void gaussian_distributed(
         MPI_STATUS_IGNORE
     );
 
+    // Send my last r rows to next process.
+    // Receive top halo rows from previous process.
     MPI_Sendrecv(
-        local_data + (size_t)(local_rows - 1) * row_size,
-        row_size,
+        local_data + (size_t)(local_rows - r) * row_size,
+        r * row_size,
         MPI_UNSIGNED_CHAR,
         next,
         1,
 
         extended,
-        row_size,
+        r * row_size,
         MPI_UNSIGNED_CHAR,
         previous,
         1,
@@ -223,10 +244,10 @@ void gaussian_distributed(
                     distributed_pixel(
                         extended,
                         width,
-                        extended_rows,
-                        y + 1,
+                        y + r,
                         x,
-                        c
+                        c,
+                        &k
                     );
             }
         }
@@ -265,4 +286,5 @@ void gaussian_distributed(
     free(extended);
     free(counts);
     free(displacements);
+    free(k.weights);
 }

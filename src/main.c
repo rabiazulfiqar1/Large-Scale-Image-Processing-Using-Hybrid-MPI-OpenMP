@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+int radius = 10;       // kernel is (2*radius+1) x (2*radius+1)
+float sigma = 5.0f;    // use 0.0f for the default of radius / 3
+
 int main(int argc, char *argv[])
 {
     MPI_Init(&argc, &argv);
@@ -80,23 +83,27 @@ int main(int argc, char *argv[])
     if (strcmp(mode, "seq") == 0) {
 
         if (rank == 0)
-            gaussian_sequential(&input, &output);
+            // gaussian_sequential(&input, &output);
+            gaussian_sequential(&input, &output, radius, sigma);
 
     }
     else if (strcmp(mode, "omp") == 0) {
 
         if (rank == 0)
-            gaussian_openmp(&input, &output);
+            // gaussian_openmp(&input, &output);
+            gaussian_openmp(&input, &output, radius, sigma);
 
     }
     else if (strcmp(mode, "mpi") == 0) {
 
-        gaussian_distributed(&input, &output, 0);
+        // gaussian_distributed(&input, &output, 0);
+        gaussian_distributed(&input, &output, radius, sigma, 0);
 
     }
     else if (strcmp(mode, "hybrid") == 0) {
 
-        gaussian_distributed(&input, &output, 1);
+        // gaussian_distributed(&input, &output, 1);
+        gaussian_distributed(&input, &output, radius, sigma, 1);
 
     }
 
