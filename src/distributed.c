@@ -1,4 +1,5 @@
 #include "gaussian.h"
+#include "filter.h"
 
 #include <mpi.h>
 #include <omp.h>
@@ -6,58 +7,12 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
 
-static const float kernel[3][3] = {
-    {1.0f, 2.0f, 1.0f},
-    {2.0f, 4.0f, 2.0f},
-    {1.0f, 2.0f, 1.0f}
-};
-
-// Calculate pixel using local image plus halo rows
-static unsigned char distributed_pixel(
-    const unsigned char *data,
-    int width,
-    int total_rows,
-    int y,
-    int x,
-    int channel
-) {
-    float sum = 0.0f;
-
-    for (int ky = -1; ky <= 1; ky++) {
-        for (int kx = -1; kx <= 1; kx++) {
-
-            int row = y + ky;
-            int col = x + kx;
-
-            // Clamp horizontal boundaries
-            if (col < 0) col = 0;
-            if (col >= width) col = width - 1;
-
-            // Vertical clamping is handled by
-            // physical halo initialization.
-
-            int index =
-                (row * width + col) * 3 + channel;
-
-            sum += data[index] *
-                   kernel[ky + 1][kx + 1];
-        }
-    }
-
-    int result = (int)roundf(sum / 16.0f);
-
-    if (result < 0) result = 0;
-    if (result > 255) result = 255;
-
-    return (unsigned char)result;
-}
-
-void gaussian_distributed(
-    const Image *input,
+void distributed_filter(
+    Image *input,
     Image *output,
-    int use_openmp
+    int use_openmp,
+    PixelFilter filter
 ) {
     int rank, processes;
 
@@ -112,10 +67,7 @@ void gaussian_distributed(
     unsigned char *local_data =
         malloc((size_t)local_size);
 
-    unsigned char *local_output =
-        malloc((size_t)local_size);
-
-    if (!local_data || !local_output)
+    if (!local_data)
         MPI_Abort(MPI_COMM_WORLD, 1);
 
     // Distribute image
@@ -132,6 +84,11 @@ void gaussian_distributed(
         0,
         MPI_COMM_WORLD
     );
+
+    if (rank == 0) {
+        free(input->data);
+        input->data = NULL;
+    }
 
     // Allocate extra top and bottom halo rows
     int extended_rows = local_rows + 2;
@@ -212,25 +169,20 @@ void gaussian_distributed(
     // Process assigned rows
     #pragma omp parallel for schedule(static) if(use_openmp)
     for (y = 0; y < local_rows; y++) {
-        int x;
-        for (x = 0; x < width; x++) {
-            int c;
-            for (c = 0; c < 3; c++) {
-
-                int index = (y * width + x) * 3 + c;
-
-                local_output[index] =
-                    distributed_pixel(
-                        extended,
-                        width,
-                        extended_rows,
-                        y + 1,
-                        x,
-                        c
-                    );
-            }
+        for (int x = 0; x < width; x++) {
+            int index = (y * width + x) * 3;
+            filter(
+                extended,
+                width,
+                extended_rows,
+                y + 1,
+                x,
+                local_data + index
+            );
         }
     }
+
+    free(extended);
 
     // Prepare output on root
     if (rank == 0) {
@@ -247,7 +199,7 @@ void gaussian_distributed(
 
     // Gather processed rows
     MPI_Gatherv(
-        local_output,
+        local_data,
         local_size,
         MPI_UNSIGNED_CHAR,
 
@@ -261,8 +213,6 @@ void gaussian_distributed(
     );
 
     free(local_data);
-    free(local_output);
-    free(extended);
     free(counts);
     free(displacements);
 }

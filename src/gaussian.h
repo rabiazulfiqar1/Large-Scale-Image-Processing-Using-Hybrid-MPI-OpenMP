@@ -14,7 +14,7 @@ void gaussian_openmp(
 );
 
 void gaussian_distributed(
-    const Image *input,
+    Image *input,
     Image *output,
     int use_openmp
 );

@@ -15,6 +15,7 @@ out/
 *.lib
 *.a
 *.pdb
+/blur
 
 # CMake
 CMakeFiles/
@@ -59,3 +60,6 @@ output/benchmark_*.jpg
 # Python cache
 __pycache__/
 *.pyc
+
+# Temporary files
+temp_edge_benchmark.py

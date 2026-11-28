@@ -8,6 +8,7 @@ LDFLAGS = -fopenmp -lm
 SRC = src/main.c \
       src/image.c \
       src/gaussian.c \
+      src/edge.c \
       src/distributed.c
 
 TARGET = blur

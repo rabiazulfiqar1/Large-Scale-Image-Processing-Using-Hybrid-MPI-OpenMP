@@ -1,14 +1,41 @@
 
+import argparse
 import csv
 import os
 import re
 import statistics
 import subprocess
 
-IMAGE = r"images\original\image3.ppm"
-OUTPUT_DIR = "output"
-EXECUTABLE = "main.exe"
-RUNS = 5
+parser = argparse.ArgumentParser(description="Benchmark Gaussian blur or Sobel edge detection.")
+parser.add_argument(
+    "operation",
+    nargs="?",
+    choices=("blur", "edge"),
+    default="blur",
+    help="operation to benchmark (default: blur)",
+)
+parser.add_argument(
+    "--image",
+    default="images/original/image3.ppm",
+    help="input PPM image",
+)
+parser.add_argument(
+    "--executable",
+    default="./blur",
+    help="path to the compiled executable",
+)
+parser.add_argument(
+    "--output-dir",
+    default="output",
+    help="directory for generated images and CSV",
+)
+parser.add_argument(
+    "--runs",
+    type=int,
+    default=5,
+    help="measured runs per configuration (default: 5)",
+)
+args = parser.parse_args()
 
 # name, mode, MPI processes, OpenMP threads
 CONFIGURATIONS = [
@@ -21,6 +48,15 @@ CONFIGURATIONS = [
     ("Hybrid_4x3", "hybrid", 4, 3),
 ]
 
+if args.runs < 1:
+    parser.error("--runs must be at least 1")
+
+IMAGE = args.image
+OUTPUT_DIR = args.output_dir
+EXECUTABLE = args.executable
+RUNS = args.runs
+OPERATION = args.operation
+
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 
@@ -28,15 +64,18 @@ def execute(name, mode, processes, threads):
     env = os.environ.copy()
     env["OMP_NUM_THREADS"] = str(threads)
 
-    output = os.path.join(OUTPUT_DIR, f"benchmark_{name}.ppm")
+    output_name = f"benchmark_{name}.ppm"
+    if OPERATION == "edge":
+        output_name = f"benchmark_edge_{name}.ppm"
+    output = os.path.join(OUTPUT_DIR, output_name)
 
     if mode in ("mpi", "hybrid"):
         command = [
-            "mpiexec", "-n", str(processes),
-            EXECUTABLE, mode, IMAGE, output
+            "mpirun", "-np", str(processes),
+            EXECUTABLE, OPERATION, mode, IMAGE, output
         ]
     else:
-        command = [EXECUTABLE, mode, IMAGE, output]
+        command = [EXECUTABLE, OPERATION, mode, IMAGE, output]
 
     result = subprocess.run(
         command,
@@ -62,7 +101,8 @@ def execute(name, mode, processes, threads):
 
 results = []
 
-print("Starting Gaussian Blur benchmark...")
+operation_name = "Sobel Edge Detection" if OPERATION == "edge" else "Gaussian Blur"
+print(f"Starting {operation_name} benchmark...")
 print(f"Image: {IMAGE}")
 print(f"Measured runs per configuration: {RUNS}\n")
 
@@ -97,7 +137,10 @@ baseline = next(
     if result["mode"] == "seq"
 )
 
-csv_file = os.path.join(OUTPUT_DIR, "benchmark_results.csv")
+csv_name = "benchmark_results.csv"
+if OPERATION == "edge":
+    csv_name = "benchmark_edge_results.csv"
+csv_file = os.path.join(OUTPUT_DIR, csv_name)
 
 with open(csv_file, "w", newline="") as file:
     writer = csv.writer(file)
@@ -107,11 +150,7 @@ with open(csv_file, "w", newline="") as file:
         "MPI Processes",
         "OpenMP Threads",
         "Total Workers",
-        "Run 1 (s)",
-        "Run 2 (s)",
-        "Run 3 (s)",
-        "Run 4 (s)",
-        "Run 5 (s)",
+        *[f"Run {run} (s)" for run in range(1, RUNS + 1)],
         "Average (s)",
         "Minimum (s)",
         "Maximum (s)",

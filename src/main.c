@@ -1,5 +1,6 @@
 #include "image.h"
 #include "gaussian.h"
+#include "edge.h"
 
 #include <mpi.h>
 #include <omp.h>
@@ -10,27 +11,54 @@
 
 int main(int argc, char *argv[])
 {
-    MPI_Init(&argc, &argv);
+    int provided_thread_level = MPI_THREAD_SINGLE;
+    if (MPI_Init_thread(
+            &argc,
+            &argv,
+            MPI_THREAD_FUNNELED,
+            &provided_thread_level
+        ) != MPI_SUCCESS) {
+        fprintf(stderr, "MPI initialization failed.\n");
+        return 1;
+    }
 
     int rank, processes;
 
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &processes);
 
-    if (argc != 4) {
+    if (provided_thread_level < MPI_THREAD_FUNNELED) {
+        if (rank == 0)
+            fprintf(stderr, "MPI does not provide MPI_THREAD_FUNNELED.\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
 
+    const char *operation = "blur";
+    const char *mode;
+    const char *input_file;
+    const char *output_file;
+
+    if (argc == 4) {
+        mode = argv[1];
+        input_file = argv[2];
+        output_file = argv[3];
+    } else if (argc == 5 &&
+               (strcmp(argv[1], "blur") == 0 ||
+                strcmp(argv[1], "edge") == 0)) {
+        operation = argv[1];
+        mode = argv[2];
+        input_file = argv[3];
+        output_file = argv[4];
+    } else {
         if (rank == 0) {
-            printf("Usage: ./blur <mode> <input.ppm> <output.ppm>\n");
-            printf("Modes: seq, omp, mpi, hybrid\n");
+            fprintf(stderr,
+                    "Usage: ./blur [blur|edge] <mode> <input.ppm> <output.ppm>\n");
+            fprintf(stderr, "Modes: seq, omp, mpi, hybrid\n");
         }
 
         MPI_Finalize();
         return 1;
     }
-
-    const char *mode = argv[1];
-    const char *input_file = argv[2];
-    const char *output_file = argv[3];
 
     int valid_mode =
         strcmp(mode, "seq") == 0 ||
@@ -76,28 +104,35 @@ int main(int argc, char *argv[])
     MPI_Barrier(MPI_COMM_WORLD);
 
     double start = MPI_Wtime();
+    int is_edge = strcmp(operation, "edge") == 0;
 
     if (strcmp(mode, "seq") == 0) {
-
-        if (rank == 0)
-            gaussian_sequential(&input, &output);
-
+        if (rank == 0) {
+            if (is_edge)
+                sobel_sequential(&input, &output);
+            else
+                gaussian_sequential(&input, &output);
+        }
     }
     else if (strcmp(mode, "omp") == 0) {
-
-        if (rank == 0)
-            gaussian_openmp(&input, &output);
-
+        if (rank == 0) {
+            if (is_edge)
+                sobel_openmp(&input, &output);
+            else
+                gaussian_openmp(&input, &output);
+        }
     }
     else if (strcmp(mode, "mpi") == 0) {
-
-        gaussian_distributed(&input, &output, 0);
-
+        if (is_edge)
+            sobel_distributed(&input, &output, 0);
+        else
+            gaussian_distributed(&input, &output, 0);
     }
     else if (strcmp(mode, "hybrid") == 0) {
-
-        gaussian_distributed(&input, &output, 1);
-
+        if (is_edge)
+            sobel_distributed(&input, &output, 1);
+        else
+            gaussian_distributed(&input, &output, 1);
     }
 
     MPI_Barrier(MPI_COMM_WORLD);
@@ -126,8 +161,10 @@ int main(int argc, char *argv[])
 
         save_image(output_file, &output);
 
-        printf("\n========== GAUSSIAN BLUR ==========\n");
+        printf("\n========== %s ==========\n",
+               is_edge ? "SOBEL EDGE DETECTION" : "GAUSSIAN BLUR");
 
+        printf("Operation: %s\n", operation);
         printf("Mode: %s\n", mode);
         printf("MPI Processes: %d\n", processes);
         printf("OpenMP Threads: %d\n",
