@@ -18,6 +18,12 @@ static inline uint8_t clamp255(int v)
     return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
 }
 
+/* Strength in quarters: out = c + strength/4 * (8*c - sum of 8 neighbours).
+ * 4 = the classic 3x3 kernel (centre 9, eight -1s). Larger = stronger. */
+static int g_strength = 4;
+
+void sharpen_set_strength(int s) { g_strength = s < 0 ? 0 : s; }
+
 /* One output pixel (3 channels). xl / xr are the left / right neighbour
  * columns, already clamped to the image. */
 static inline void sharpen_pixel(const uint8_t *up, const uint8_t *cur,
@@ -29,9 +35,11 @@ static inline void sharpen_pixel(const uint8_t *up, const uint8_t *cur,
     size_t orr = 3 * (size_t)xr;
 
     for (int c = 0; c < 3; c++) {
-        int v = 5 * cur[o + c]
-              - up[o + c] - down[o + c]
-              - cur[ol + c] - cur[orr + c];
+        int p = cur[o + c];
+        int sum = up[ol + c] + up[o + c] + up[orr + c]
+                + cur[ol + c] + cur[orr + c]
+                + down[ol + c] + down[o + c] + down[orr + c];
+        int v = p + (g_strength * (8 * p - sum)) / 4;
         out[o + c] = clamp255(v);
     }
 }

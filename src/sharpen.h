@@ -6,9 +6,9 @@
 /*
  * Image sharpening with the 3x3 kernel
  *
- *      0 -1  0
- *     -1  5 -1
- *      0 -1  0
+ *     -1 -1 -1
+ *     -1  9 -1      (strength 4; see sharpen_set_strength)
+ *     -1 -1 -1
  *
  * applied to each of the 3 colour channels. Pixels outside the image are
  * replaced by the nearest edge pixel, and results are clamped to 0..255.
@@ -20,6 +20,8 @@
 /* ------------------------------------------------------------------ */
 /* Sequential and OpenMP versions (no MPI needed)                      */
 /* ------------------------------------------------------------------ */
+/* Sharpening strength in quarters (default 4 = kernel 9 / eight -1s). */
+void sharpen_set_strength(int s);
 void sharpen_sequential(const Image *input, Image *output);
 void sharpen_openmp(const Image *input, Image *output);
 
