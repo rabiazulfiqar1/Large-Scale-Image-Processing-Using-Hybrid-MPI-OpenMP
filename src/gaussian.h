@@ -1,22 +1,13 @@
-#ifndef GAUSSIAN_H
-#define GAUSSIAN_H
-
 #include "image.h"
 
-void gaussian_sequential(
-    const Image *input,
-    Image *output
-);
+typedef struct {
+    int radius;
+    int size;        // 2*radius + 1
+    float *weights;  // size*size, normalized to sum to 1
+} Kernel;
 
-void gaussian_openmp(
-    const Image *input,
-    Image *output
-);
+Kernel gaussian_make_kernel(int radius, float sigma);
 
-void gaussian_distributed(
-    Image *input,
-    Image *output,
-    int use_openmp
-);
-
-#endif
+void gaussian_sequential(const Image *input, Image *output, int radius, float sigma);
+void gaussian_openmp(const Image *input, Image *output, int radius, float sigma);
+void gaussian_distributed(const Image *input, Image *output, int radius, float sigma, int use_openmp);

@@ -11,6 +11,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Gaussian blur parameters (from the blur branch). */
+int radius = 10;       /* kernel is (2*radius+1) x (2*radius+1) */
+float sigma = 5.0f;    /* use 0.0f for the default of radius / 3 */
+
 /* Find and remove "--strength=N" (sharpen only). Returns N, or 4. */
 static int take_strength(int *argc, char **argv)
 {
@@ -162,7 +166,7 @@ int main(int argc, char *argv[])
             else if (is_sharpen)
                 sharpen_sequential(&input, &output);
             else
-                gaussian_sequential(&input, &output);
+                gaussian_sequential(&input, &output, radius, sigma);
         }
     }
     else if (strcmp(mode, "omp") == 0) {
@@ -174,7 +178,7 @@ int main(int argc, char *argv[])
             else if (is_sharpen)
                 sharpen_openmp(&input, &output);
             else
-                gaussian_openmp(&input, &output);
+                gaussian_openmp(&input, &output, radius, sigma);
         }
     }
     else {   /* mpi or hybrid */
@@ -187,7 +191,7 @@ int main(int argc, char *argv[])
             rc = sharpen_distributed(&input, &output, use_openmp,
                                      &compute_time, &total_time);
         else
-            gaussian_distributed(&input, &output, use_openmp);
+            gaussian_distributed(&input, &output, radius, sigma, use_openmp);
 
         if (rc != 0)
             MPI_Abort(MPI_COMM_WORLD, 1);
