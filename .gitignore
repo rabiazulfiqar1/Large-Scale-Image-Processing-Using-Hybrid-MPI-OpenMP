@@ -38,3 +38,24 @@ cmake-build-*/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Large image data (too big for GitHub: a 21600 x 21600 PPM is about 1.4 GB)
+*.ppm
+*.pgm
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.bmp
+*.png
+data/
+
+# Compiled programs and object files
+*.exe
+*.o
+*.obj
+*.out
+gray
+jpg2ppm
+mpi_gray
+
