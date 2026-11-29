@@ -54,6 +54,19 @@ def load_c_output(path):
     return Image.frombytes(mode, (width, height), pixels)
 
 
+def load_rgb_image(path):
+    with Image.open(path) as source:
+        oriented = ImageOps.exif_transpose(source)
+        if "A" in oriented.getbands() or "transparency" in oriented.info:
+            rgba = oriented.convert("RGBA")
+            rgb = Image.new("RGB", rgba.size, "white")
+            rgb.paste(rgba, mask=rgba.getchannel("A"))
+            rgba.close()
+        else:
+            rgb = oriented.convert("RGB")
+    return rgb
+
+
 def windows_to_wsl_path(path):
     path_text = Path(path).resolve().as_posix()
     if len(path_text) < 3 or path_text[1:3] != ":/":
@@ -78,14 +91,7 @@ def process_image(input_path, operation, mode, processes, threads):
             "output.pgm" if operation == "gray" else "output.ppm"
         )
 
-        with Image.open(input_path) as source:
-            oriented = ImageOps.exif_transpose(source)
-            if "A" in oriented.getbands() or "transparency" in oriented.info:
-                rgba = oriented.convert("RGBA")
-                rgb = Image.new("RGB", rgba.size, "white")
-                rgb.paste(rgba, mask=rgba.getchannel("A"))
-            else:
-                rgb = oriented.convert("RGB")
+        with load_rgb_image(input_path) as rgb:
             rgb.save(input_ppm, format="PPM")
 
         command = [
@@ -142,7 +148,8 @@ class ImageFilterGUI:
         self.thread_count = tk.StringVar(value="4")
         self.status = tk.StringVar(value="Choose an image to begin.")
         self.events = queue.Queue()
-        self.preview_image = None
+        self.original_preview_image = None
+        self.filtered_preview_image = None
         self.result_image = None
         self.suggested_output_name = "filtered_image.png"
 
@@ -234,16 +241,35 @@ class ImageFilterGUI:
             row=5, column=0, columnspan=3, sticky="w", pady=(8, 0)
         )
 
-        result_frame = ttk.LabelFrame(container, text="Filtered image", padding=8)
+        result_frame = ttk.LabelFrame(container, text="Image comparison", padding=8)
         result_frame.grid(row=2, column=0, sticky="nsew")
         result_frame.rowconfigure(0, weight=1)
-        result_frame.columnconfigure(0, weight=1)
-        self.preview = ttk.Label(
-            result_frame,
+        result_frame.columnconfigure(0, weight=1, uniform="preview")
+        result_frame.columnconfigure(1, weight=1, uniform="preview")
+
+        original_frame = ttk.LabelFrame(result_frame, text="Original", padding=6)
+        original_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
+        original_frame.rowconfigure(0, weight=1)
+        original_frame.columnconfigure(0, weight=1)
+        self.original_preview = ttk.Label(
+            original_frame,
+            text="Choose an image to preview it here.",
+            anchor="center",
+            justify="center",
+        )
+        self.original_preview.grid(row=0, column=0, sticky="nsew")
+
+        filtered_frame = ttk.LabelFrame(result_frame, text="Filtered", padding=6)
+        filtered_frame.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+        filtered_frame.rowconfigure(0, weight=1)
+        filtered_frame.columnconfigure(0, weight=1)
+        self.filtered_preview = ttk.Label(
+            filtered_frame,
             text="The processed image preview will appear here.",
             anchor="center",
+            justify="center",
         )
-        self.preview.grid(row=0, column=0, sticky="nsew")
+        self.filtered_preview.grid(row=0, column=0, sticky="nsew")
 
     def _browse_input(self):
         selected = filedialog.askopenfilename(
@@ -256,6 +282,22 @@ class ImageFilterGUI:
         if selected:
             self.input_path.set(selected)
             self._clear_result()
+            try:
+                original = load_rgb_image(selected)
+            except (OSError, ValueError) as error:
+                self.original_preview_image = None
+                self.original_preview.configure(
+                    image="", text="Could not load the original image preview."
+                )
+                self.status.set("Could not load the selected image.")
+                messagebox.showerror("Could not open image", str(error), parent=self.root)
+                return
+            try:
+                self.original_preview_image = self._show_preview(
+                    original, self.original_preview
+                )
+            finally:
+                original.close()
             self.status.set("Ready to process.")
 
     def _update_mode_controls(self, _event=None):
@@ -301,8 +343,8 @@ class ImageFilterGUI:
         self.suggested_output_name = f"{source.stem}_{operation}_{mode}.png"
         self.process_button.configure(state="disabled")
         self.status.set("Converting and processing; please wait...")
-        self.preview.configure(image="", text="Processing...")
-        self.preview_image = None
+        self.filtered_preview.configure(image="", text="Processing...")
+        self.filtered_preview_image = None
 
         worker = threading.Thread(
             target=self._process_worker,
@@ -332,11 +374,17 @@ class ImageFilterGUI:
             self.result_image = result
             self.save_button.configure(state="normal")
             self.status.set("Processing complete. Use Save image to export the result.")
-            self._show_preview(result)
+            self.filtered_preview_image = self._show_preview(
+                result, self.filtered_preview
+            )
             if details:
                 messagebox.showinfo("Processing complete", details, parent=self.root)
         else:
             self.status.set("Processing failed.")
+            self.filtered_preview.configure(
+                image="", text="Processing failed. Try again."
+            )
+            self.filtered_preview_image = None
             messagebox.showerror("Processing failed", result, parent=self.root)
 
         self.root.after(100, self._poll_events)
@@ -385,17 +433,22 @@ class ImageFilterGUI:
 
         self.status.set(f"Saved filtered image: {destination}")
 
-    def _show_preview(self, image):
+    def _show_preview(self, image, target):
         preview = image.convert("RGB")
-        preview.thumbnail((850, 430), Image.Resampling.LANCZOS)
-        self.preview_image = ImageTk.PhotoImage(preview)
-        self.preview.configure(image=self.preview_image, text="")
+        preview.thumbnail((420, 420), Image.Resampling.LANCZOS)
+        photo = ImageTk.PhotoImage(preview)
+        target.configure(image=photo, text="")
+        return photo
 
     def _clear_result(self):
         if self.result_image is not None:
             self.result_image.close()
             self.result_image = None
         self.save_button.configure(state="disabled")
+        self.filtered_preview.configure(
+            image="", text="The processed image preview will appear here."
+        )
+        self.filtered_preview_image = None
 
     def _on_close(self):
         self._clear_result()
