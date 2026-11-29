@@ -59,6 +59,20 @@ static const char *take_filter(int *argc, char **argv)
     return name;
 }
 
+/* Find and remove "--strength=N". Returns N, or 4. */
+static int take_strength(int *argc, char **argv)
+{
+    int v = 4, i = 1;
+    while (i < *argc) {
+        if (strncmp(argv[i], "--strength=", 11) == 0) {
+            v = atoi(argv[i] + 11);
+            for (int j = i; j < *argc - 1; j++) argv[j] = argv[j + 1];
+            (*argc)--;
+        } else i++;
+    }
+    return v;
+}
+
 static int known_filter(const char *name)
 {
     return strcmp(name, "gray") == 0 || strcmp(name, "sharpen") == 0;
@@ -94,6 +108,7 @@ static double now(void)
 int main(int argc, char **argv)
 {
     const char *filter = take_filter(&argc, argv);
+    sharpen_set_strength(take_strength(&argc, argv));
 
     if (argc < 3 || !known_filter(filter)) {
         fprintf(stderr,
@@ -162,6 +177,7 @@ int main(int argc, char **argv)
     MPI_Comm_size(MPI_COMM_WORLD, &size);
 
     const char *filter = take_filter(&argc, argv);
+    sharpen_set_strength(take_strength(&argc, argv));
 
     if (argc < 3 || !known_filter(filter)) {
         if (rank == 0)
