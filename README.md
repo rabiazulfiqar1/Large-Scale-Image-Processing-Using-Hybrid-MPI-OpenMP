@@ -1,14 +1,12 @@
 # Large-Scale Image Processing with MPI and OpenMP
 
-A C image-processing program with Gaussian blur and Sobel edge detection. It supports sequential, OpenMP, MPI, and hybrid MPI+OpenMP execution on RGB PPM images.
+A C image-processing program with Gaussian blur, Sobel edge detection, grayscale conversion, and sharpening. It supports sequential, OpenMP, MPI, and hybrid MPI+OpenMP execution.
 
 ## Requirements
 
-- An MPI implementation that provides `mpicc` and `mpirun`
-- GNU Make
-- A C compiler with OpenMP support
-- Python 3 for benchmarking
-- Pillow for JPG/PPM conversion
+- WSL/Linux: GNU Make, an MPI implementation providing `mpicc` and `mpirun`, and a C compiler with OpenMP support.
+- Windows GUI: Python 3 with Tkinter and Pillow.
+- Python 3 and Pillow are also required for benchmarking and image conversion.
 
 The commands below use the repository's WSL/Linux workflow.
 
@@ -34,7 +32,7 @@ make TARGET=image_processor
 
 ## Input and output images
 
-The C program reads and writes binary RGB PPM (`P6`) files with a maximum channel value of 255. Convert JPG images to PPM before processing. Create the output directory if it does not exist:
+The C command-line program reads binary RGB PPM (`P6`) files with a maximum channel value of 255. Grayscale output is binary PGM (`P5`); blur, edge detection, and sharpening output PPM. The GUI accepts common image formats and converts them for the C backend. Create the output directory if it does not exist:
 
 ```bash
 mkdir -p output
@@ -42,58 +40,78 @@ mkdir -p output
 
 ## Run the filters
 
-General command:
+Command-line usage:
 
 ```text
-./blur [blur|edge] <mode> <input.ppm> <output.ppm>
+./blur [blur|edge|gray|sharpen] <mode> <input.ppm> <output>
 ```
 
-The older command form `./blur <mode> <input.ppm> <output.ppm>` remains supported and runs Gaussian blur.
+The older command form `./blur <mode> <input.ppm> <output.ppm>` remains supported and runs Gaussian blur. Grayscale output should use a `.pgm` filename; the other filters produce PPM data.
 
-Example Sobel runs:
+Examples:
 
 ```bash
-# Sequential
-./blur edge seq images/processed/image1.ppm output/image1_edges_seq.ppm
+# Gaussian blur (21x21 kernel with the current defaults)
+./blur blur omp images/processed/image1.ppm output/image1_blur.ppm
 
-# OpenMP
-OMP_NUM_THREADS=12 ./blur edge omp images/processed/image1.ppm output/image1_edges_omp.ppm
+# Sobel edge detection
+OMP_NUM_THREADS=12 ./blur edge omp images/processed/image1.ppm output/image1_edges.ppm
 
-# MPI
+# Grayscale
+OMP_NUM_THREADS=12 ./blur gray omp images/processed/image1.ppm output/image1_gray.pgm
+
+# Sharpen (default strength is 4; increase it for stronger sharpening)
+OMP_NUM_THREADS=12 ./blur sharpen omp images/processed/image1.ppm output/image1_sharpened.ppm --strength=8
+
+# MPI and hybrid examples
 mpirun -np 4 ./blur edge mpi images/processed/image1.ppm output/image1_edges_mpi.ppm
-
-# Hybrid: 4 MPI processes, 3 OpenMP threads per process
-OMP_NUM_THREADS=3 mpirun -np 4 ./blur edge hybrid images/processed/image1.ppm output/image1_edges_hybrid.ppm
+OMP_NUM_THREADS=3 mpirun -np 4 ./blur sharpen hybrid images/processed/image1.ppm output/image1_sharpened_hybrid.ppm
 ```
 
-Replace the input path with an existing PPM file. Sequential and OpenMP modes require one MPI process; when launched directly, the MPI library starts the program as a single process.
+Replace the input path with an existing PPM file. Modes are `seq`, `omp`, `mpi`, and `hybrid`. Sequential and OpenMP modes require one MPI process; when launched directly, the MPI library starts the program as a single process. `OMP_NUM_THREADS` controls OpenMP and hybrid thread counts.
 
-Gaussian blur can be run with the same modes, replacing `edge` with `blur`.
+Sharpening accepts the optional `--strength=N` argument. The default is `4`; larger values sharpen more, and `0` disables sharpening.
 
-## Sobel edge detection
+## Tkinter GUI
 
-For each pixel, the program:
+On Windows, start the GUI from the repository root with:
 
-1. Clamps the 3×3 neighborhood at image boundaries.
-2. Converts neighborhood RGB pixels to grayscale using `0.299R + 0.587G + 0.114B`.
-3. Applies the standard horizontal and vertical Sobel kernels.
-4. Computes `sqrt(Gx² + Gy²)`, rounds it, and clamps it to 0–255.
-5. Writes the magnitude to all three output channels, producing a grayscale PPM edge map.
+```powershell
+.\venv\Scripts\python.exe gui.py
+```
 
-The current implementation uses the raw Sobel magnitude; it has no gain scaling or binary threshold.
+The GUI lets you choose an image, any of the four filters, and a processing mode. Select **Process image** to run the filter and preview the result; use the separate **Save image...** button to choose where to save it as PNG, JPEG, BMP, or TIFF. OpenMP thread counts and MPI process counts can be configured in the window. Sharpening uses its default strength of 4. Processing is built and run through WSL, so WSL must have `mpicc`, `mpirun`, and GNU Make available.
+
+## Filter algorithms
+
+### Gaussian blur
+
+Applies a normalized two-dimensional Gaussian kernel independently to the red, green, and blue channels. Image boundaries are handled by repeating the nearest edge pixel. The current defaults are radius `10` and sigma `5`, producing a 21×21 kernel; these values are defined in `src/main.c`.
+
+### Sobel edge detection
+
+For each pixel, the program clamps the 3×3 neighborhood at image boundaries, converts it to grayscale using `0.299R + 0.587G + 0.114B`, applies the standard horizontal and vertical Sobel kernels, then computes and clamps `sqrt(Gx² + Gy²)` to 0–255. The magnitude is written to all three channels. The implementation uses raw magnitude with no gain scaling or binary threshold.
+
+### Grayscale
+
+Converts each RGB pixel to one luminance value using the integer BT.601 formula `(299R + 587G + 114B + 500) / 1000`. The result is a one-channel PGM image.
+
+### Sharpen
+
+Applies a 3×3 sharpening filter to each color channel. The default strength `4` corresponds to a center weight of `9` and a weight of `-1` for each of the eight neighbors. `--strength=N` adjusts the effect; output values are clamped to 0–255.
 
 ## Parallel implementations
 
 - **Sequential:** processes image rows and pixels in order.
 - **OpenMP:** parallelizes rows with static scheduling; threads read the input and write separate output pixels.
-- **MPI:** rank 0 loads the image, broadcasts dimensions, divides rows across ranks, scatters row chunks, exchanges neighboring halo rows, and gathers the result on rank 0.
-- **Hybrid:** uses the same MPI row distribution and halo exchange, with OpenMP parallelizing each rank's local rows. MPI is initialized with `MPI_THREAD_FUNNELED`.
+- **MPI:** rank 0 loads the image, broadcasts dimensions, partitions rows, distributes row chunks, and gathers the result. Neighborhood filters exchange halo rows as needed.
+- **Hybrid:** combines the MPI row partitioning with OpenMP parallelism within each rank. MPI is initialized with `MPI_THREAD_FUNNELED`.
 
-MPI row partitioning handles uneven image heights by assigning remainder rows to the earliest ranks. The distributed filter shares this communication path between Gaussian blur and Sobel. It also releases the root input buffer after scattering and reuses local storage to reduce memory use on large images.
+MPI row partitioning handles uneven image heights by assigning remainder rows to the earliest ranks. Gaussian blur exchanges a number of halo rows equal to its radius; Sobel and sharpening use a one-row halo. Grayscale has no neighborhood and requires no halo exchange.
 
 ## Benchmark
 
-The benchmark script accepts `blur` or `edge`, the input image, executable, output directory, and number of measured runs. It tests sequential, 12-thread OpenMP, MPI with 2 and 4 processes, and three hybrid configurations. One warm-up run is excluded from the recorded measurements.
+The benchmark script currently accepts `blur` or `edge` (not grayscale or sharpening), the input image, executable, output directory, and number of measured runs. It tests sequential, 12-thread OpenMP, MPI with 2 and 4 processes, and three hybrid configurations. One warm-up run is excluded from the recorded measurements.
 
 Example edge benchmark:
 
