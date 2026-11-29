@@ -38,3 +38,89 @@ cmake-build-*/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Large image data (too big for GitHub: a 21600 x 21600 PPM is about 1.4 GB)
+*.ppm
+*.pgm
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.bmp
+*.png
+data/
+
+# Compiled programs and object files
+*.exe
+*.o
+*.obj
+*.out
+gray
+jpg2ppm
+mpi_gray
+
+# Build output
+build/
+dist/
+bin/
+obj/
+out/
+
+# Compilers and executables
+*.o
+*.obj
+*.exe
+*.out
+*.so
+*.dll
+*.lib
+*.a
+*.pdb
+/blur
+
+# CMake
+CMakeFiles/
+CMakeCache.txt
+cmake-build-*/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.suo
+*.user
+*.opensdf
+*.sdf
+*.vcxproj.*
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+main.exe
+*.exe
+*.obj
+*.o
+
+# Images
+images/original/*
+images/processed/*
+output/*.ppm
+output/*.jpg
+output/*.jpeg
+output/*.png
+
+# Benchmark generated images
+output/benchmark_*.ppm
+output/benchmark_*.jpg
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Temporary files
+temp_edge_benchmark.py
